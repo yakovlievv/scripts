@@ -1,0 +1,5 @@
+#!/bin/sh
+# Weekly tutoring lesson roll: create next week's lesson headings and archive
+# all but the last 10 past lessons. Logic lives in lesson-roll.el.
+exec emacs --batch -Q -l "$(dirname "$(readlink -f "$0")")/lesson-roll.el" 2>&1 \
+  | grep -v "^Copied: \|^Cut: \|^Saving file\|^Wrote "
