@@ -66,19 +66,16 @@ list() {
         }'
 }
 
-# This machine's entries first, then the others' (unreachable ones are left out).
+# This machine's entries first, then each other machine's as soon as it answers
+# (unreachable ones are left out). One write per line keeps parallel output whole.
 all() {
-    local tmp h
+    local h
     list
-    tmp=$(mktemp -d)
     for h in $(tmux-hop hosts | tail -n +2); do
-        tmux-hop run "$h" tmux-sessionizer --list >"$tmp/$h" 2>/dev/null &
+        tmux-hop run "$h" tmux-sessionizer --list 2>/dev/null |
+            awk -F'\t' -v OFS='\t' '{ $4 = "\033[2m" $1 " ›\033[0m " $4; print; fflush() }' &
     done
     wait
-    for h in $(tmux-hop hosts | tail -n +2); do
-        awk -F'\t' -v OFS='\t' '{ $4 = "\033[2m" $1 " ›\033[0m " $4; print }' "$tmp/$h"
-    done
-    rm -rf "$tmp"
 }
 
 preview() {
@@ -111,7 +108,7 @@ selected=$(all | fzf --with-nth=4 \
     --ansi \
     --preview='tmux-hop run {1} tmux-sessionizer --preview {2} {3}' \
     --preview-window=right:70%:wrap \
-    --bind "ctrl-x:execute-silent(tmux-hop run {1} tmux kill-session -t ={2})+reload($0 --all)")
+    --bind "ctrl-x:execute-silent(tmux-hop run {1} tmux kill-session -t \"=\"{2})+reload($0 --all)")
 
 [[ -n "$selected" ]] || exit 0
 

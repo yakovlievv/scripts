@@ -36,6 +36,12 @@ hosts() {
     awk -v me="$me" '!/^[[:space:]]*(#|$)/ && $1 != me { print $1 }' "$HOSTS_FILE"
 }
 
+# Single-quote every word for the remote shell (zsh would expand a bare =name).
+quote() {
+    local a q="'\\''"
+    for a in "$@"; do printf "'%s' " "${a//\'/$q}"; done
+}
+
 # run HOST [-t] CMD ARGS...: here directly, elsewhere over a shared ssh connection
 run() {
     local host=$1 tty=() t
@@ -46,7 +52,7 @@ run() {
         "$@"
     else
         t=$(target_of "$host") || return 1
-        "${SSH[@]}" ${tty[@]+"${tty[@]}"} "$t" "$(printf '%q ' "$@")"
+        "${SSH[@]}" ${tty[@]+"${tty[@]}"} "$t" "$(quote "$@")"
     fi
 }
 
@@ -107,7 +113,7 @@ go() {
         tmux detach-client -t "$client"
     else
         # plain client (e.g. started by `tm`): it becomes a loop where it runs
-        tmux detach-client -t "$client" -E "$(printf '%q ' tmux-hop loop "$host" "$sess" "$dir")"
+        tmux detach-client -t "$client" -E "$(quote tmux-hop loop "$host" "$sess" "$dir")"
     fi
 }
 
