@@ -7,6 +7,7 @@
 #   tmux-hop run HOST CMD [ARGS...]          run CMD on HOST (here, or over ssh)
 #   tmux-hop hosts                           print the host names, this machine first
 #   tmux-hop self                            print this machine's host name
+#   tmux-hop home CLIENT_TTY                 the machine a hopping client sits at, if not this one
 #   tmux-hop attach TOKEN [SESSION [DIR]]    (internal) attach here as a client the loop drives
 #   tmux-hop take TOKEN                      (internal) print and forget the hop asked for
 #
@@ -84,6 +85,16 @@ attach() {
     return $rc
 }
 
+home() {
+    local f token
+    f=$(client_file "$1")
+    [[ -f $f ]] || return 0
+    token=$(cat "$f")
+    token=${token%-*-*} # tokens are HOST-PID-RANDOM
+    [[ $token != "$(self)" ]] && echo "$token"
+    return 0
+}
+
 take() {
     local f="$STATE/next/$1"
     [[ -f $f ]] || return 0
@@ -131,6 +142,6 @@ go() {
 cmd=${1:-}
 shift || true
 case $cmd in
-    loop | go | run | hosts | self | attach | take) "$cmd" "$@" ;;
-    *) sed -n '2,14s/^# \{0,1\}//p' "$0" >&2; exit 1 ;;
+    loop | go | run | hosts | self | home | attach | take) "$cmd" "$@" ;;
+    *) sed -n '2,15s/^# \{0,1\}//p' "$0" >&2; exit 1 ;;
 esac

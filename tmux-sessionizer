@@ -6,7 +6,7 @@
 #   tmux-sessionizer                 the picker (prefix f)
 #   tmux-sessionizer DIR             open DIR as a session on this machine
 #   tmux-sessionizer --list          this machine's entries: host, session, dir, label
-#   tmux-sessionizer --all           every reachable machine's entries
+#   tmux-sessionizer --all [CLIENT]  every reachable machine's entries
 #   tmux-sessionizer --preview S D   preview of session S / dir D
 
 DIRS=(
@@ -70,6 +70,10 @@ list() {
 # (unreachable ones are left out). One write per line keeps parallel output whole.
 all() {
     local h
+    # a terminal that hopped here can always go back to its machine's last session,
+    # even when this machine can't reach that one over ssh
+    h=$(tmux-hop home "${1:-}")
+    [[ -n $h ]] && printf '%s\t\t\t%s\n' "$h" "$LIVE_COLOR← back to $h$(printf '\033[0m')"
     list
     for h in $(tmux-hop hosts | tail -n +2); do
         tmux-hop run "$h" tmux-sessionizer --list 2>/dev/null |
@@ -88,7 +92,7 @@ preview() {
 
 case ${1:-} in
     --list) list; exit 0 ;;
-    --all) all; exit 0 ;;
+    --all) all "${2:-}"; exit 0 ;;
     --preview) preview "$2" "${3:-}"; exit 0 ;;
 esac
 
@@ -100,15 +104,15 @@ if [[ $# -eq 1 ]]; then
     exec tmux-hop go "$client" "$(tmux-hop self)" "$(session_name "$1")" "$1"
 fi
 
-selected=$(all | fzf --with-nth=4 \
+selected=$(all "$client" | fzf --with-nth=4 \
     --delimiter=$'\t' \
     --height=100% \
     --layout=reverse \
     --border=rounded \
     --ansi \
-    --preview='tmux-hop run {1} tmux-sessionizer --preview {2} {3}' \
+    --preview='[ -z {2} ] && echo "the session this terminal left" || tmux-hop run {1} tmux-sessionizer --preview {2} {3}' \
     --preview-window=right:70%:wrap \
-    --bind "ctrl-x:execute-silent(tmux-hop run {1} tmux kill-session -t \"=\"{2})+reload($0 --all)")
+    --bind "ctrl-x:execute-silent(tmux-hop run {1} tmux kill-session -t \"=\"{2})+reload($0 --all $client)")
 
 [[ -n "$selected" ]] || exit 0
 
