@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Hop one terminal between the tmux servers of several machines without nesting.
+# Each machine keeps its own normal tmux; the terminal is attached to one at a time.
+#
+#   tmux-hop loop HOST [SESSION [DIR]]       on the machine you sit at: attach, then follow hops
+#   tmux-hop go CLIENT_TTY HOST [SESSION [DIR]]  (picker) move that client to HOST's SESSION
+#   tmux-hop run HOST CMD [ARGS...]          run CMD on HOST (here, or over ssh)
+#   tmux-hop hosts                           print the host names, this machine first
+#   tmux-hop self                            print this machine's host name
+#   tmux-hop attach TOKEN [SESSION [DIR]]    (internal) attach here as a client the loop drives
+#   tmux-hop take TOKEN                      (internal) print and forget the hop asked for
+#
+# Hosts: ~/.config/tmux/hosts ("name ssh-target" per line). This machine's name comes
+# from ~/.hop_name, else `hostname -s`.
+
+set -u
+
+HOSTS_FILE=${TMUX_HOP_HOSTS:-$HOME/.config/tmux/hosts}  # override: tests
+STATE="$HOME/.cache/tmux-hop"
+SSH=(ssh -o ControlMaster=auto -o "ControlPath=$HOME/.ssh/cm-%C" -o ControlPersist=10m
+    -o ConnectTimeout=3)
+
+self() { cat "$HOME/.hop_name" 2>/dev/null || hostname -s; }
+
+target_of() {
+    local t
+    t=$(awk -v h="$1" '$1 == h { print $2; exit }' "$HOSTS_FILE")
+    [[ -n $t ]] || { echo "tmux-hop: unknown host '$1' (see $HOSTS_FILE)" >&2; return 1; }
+    echo "$t"
+}
+
+hosts() {
+    local me
+    me=$(self)
+    echo "$me"
+    awk -v me="$me" '!/^[[:space:]]*(#|$)/ && $1 != me { print $1 }' "$HOSTS_FILE"
+}
+
+# run HOST [-t] CMD ARGS...: here directly, elsewhere over a shared ssh connection
+run() {
+    local host=$1 tty=() t
+    shift
+    # -t: interactive (a terminal, may prompt); otherwise never prompt, fail fast
+    if [[ ${1:-} == -t ]]; then tty=(-t); shift; else tty=(-o BatchMode=yes); fi
+    if [[ $host == "$(self)" ]]; then
+        "$@"
+    else
+        t=$(target_of "$host") || return 1
+        "${SSH[@]}" ${tty[@]+"${tty[@]}"} "$t" "$(printf '%q ' "$@")"
+    fi
+}
+
+client_file() { echo "$STATE/clients/$(echo "$1" | tr / _)"; }
+
+open_session() {
+    local sess=${1:-default} dir=${2:-$HOME}
+    if [[ -n ${TMUX:-} ]]; then
+        tmux has-session -t "=$sess" 2>/dev/null || tmux new-session -ds "$sess" -c "$dir"
+        tmux switch-client ${3:+-c "$3"} -t "=$sess"
+    else
+        tmux new-session -A -s "$sess" -c "$dir"
+    fi
+}
+
+attach() {
+    local token=$1 f
+    shift
+    mkdir -p "$STATE/clients"
+    f=$(client_file "$(tty)")
+    echo "$token" >"$f"
+    open_session "$@"
+    rm -f "$f"
+}
+
+take() {
+    local f="$STATE/next/$1"
+    [[ -f $f ]] || return 0
+    cat "$f"
+    rm -f "$f"
+}
+
+loop() {
+    local host=$1 sess=${2:-} dir=${3:-} token next
+    token="$(self)-$$-$RANDOM"
+    while [[ -n $host ]]; do
+        if ! run "$host" -t tmux-hop attach "$token" "$sess" "$dir" && [[ $host != "$(self)" ]]; then
+            echo "tmux-hop: could not reach $host" >&2
+        fi
+        next=$(run "$host" tmux-hop take "$token" 2>/dev/null)
+        host='' sess='' dir=''
+        { IFS= read -r host; IFS= read -r sess; IFS= read -r dir; } <<<"$next"
+    done
+}
+
+go() {
+    local client=$1 host=$2 sess=${3:-} dir=${4:-} f token
+    if [[ $host == "$(self)" ]]; then
+        open_session "$sess" "$dir" "$client"
+        return
+    fi
+    f=$(client_file "$client")
+    if [[ -f $f ]]; then
+        # a loop drives this client: leave the next hop for it, then let go
+        token=$(cat "$f")
+        mkdir -p "$STATE/next"
+        printf '%s\n%s\n%s\n' "$host" "$sess" "$dir" >"$STATE/next/$token"
+        tmux detach-client -t "$client"
+    else
+        # plain client (e.g. started by `tm`): it becomes a loop where it runs
+        tmux detach-client -t "$client" -E "$(printf '%q ' tmux-hop loop "$host" "$sess" "$dir")"
+    fi
+}
+
+cmd=${1:-}
+shift || true
+case $cmd in
+    loop | go | run | hosts | self | attach | take) "$cmd" "$@" ;;
+    *) sed -n '2,14s/^# \{0,1\}//p' "$0" >&2; exit 1 ;;
+esac
