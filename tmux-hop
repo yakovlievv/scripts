@@ -63,19 +63,25 @@ open_session() {
     if [[ -n ${TMUX:-} ]]; then
         tmux has-session -t "=$sess" 2>/dev/null || tmux new-session -ds "$sess" -c "$dir"
         tmux switch-client ${3:+-c "$3"} -t "=$sess"
+    elif [[ -z ${1:-} ]]; then
+        tmux attach 2>/dev/null || tmux new-session -s default
     else
         tmux new-session -A -s "$sess" -c "$dir"
     fi
 }
 
 attach() {
-    local token=$1 f
+    local token=$1 f rc
     shift
+    # a terminal this machine has no description for (e.g. ghostty) would stop tmux
+    infocmp "${TERM:-}" >/dev/null 2>&1 || export TERM=xterm-256color
     mkdir -p "$STATE/clients"
     f=$(client_file "$(tty)")
     echo "$token" >"$f"
     open_session "$@"
+    rc=$?
     rm -f "$f"
+    return $rc
 }
 
 take() {
@@ -89,8 +95,13 @@ loop() {
     local host=$1 sess=${2:-} dir=${3:-} token next
     token="$(self)-$$-$RANDOM"
     while [[ -n $host ]]; do
-        if ! run "$host" -t tmux-hop attach "$token" "$sess" "$dir" && [[ $host != "$(self)" ]]; then
-            echo "tmux-hop: could not reach $host" >&2
+        if ! run "$host" -t tmux-hop attach "$token" "$sess" "$dir"; then
+            [[ $host == "$(self)" ]] && return 1
+            # back to this machine's most recent session rather than a bare shell
+            echo "tmux-hop: could not attach to $host, going back" >&2
+            sleep 2
+            host=$(self) sess='' dir=''
+            continue
         fi
         next=$(run "$host" tmux-hop take "$token" 2>/dev/null)
         host='' sess='' dir=''
